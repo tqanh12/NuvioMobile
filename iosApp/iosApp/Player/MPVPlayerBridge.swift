@@ -307,7 +307,12 @@ final class MPVPlayerViewController: UIViewController {
     private var appliedSubPos: Int?
     private var pictureInPictureController: PlayerPictureInPictureController?
     var systemControlHandler: PlayerSystemControlHandler?
-    var keepsPlaybackInBackground: Bool { pictureInPictureController?.keepsPlaybackAlive == true }
+    var keepsPlaybackInBackground: Bool {
+        pictureInPictureController?.keepsPlaybackAlive == true || externalHostView != nil
+    }
+    /// When a TV is connected, the video surface lives in this view (on the external screen).
+    private weak var externalHostView: UIView?
+    private var externalPlaceholder: ExternalDisplayPlaceholderView?
     private var lastAppliedDrawableSize: CGSize = .zero
     private var externallyManagedViewSize: CGSize?
     private var pendingSurfaceLayoutWorkItems: [DispatchWorkItem] = []
@@ -398,6 +403,7 @@ final class MPVPlayerViewController: UIViewController {
         activateAudioSessionForPlayback()
         setupNotifications()
         refreshImmersiveSystemUI()
+        updateVideoHost()
     }
 
     func setPictureInPicturePlaceholderVisible(_ visible: Bool) {
@@ -519,10 +525,17 @@ final class MPVPlayerViewController: UIViewController {
     }
 
     private func layoutMetalLayer() {
-        let bounds = CGRect(origin: .zero, size: externallyManagedViewSize ?? view.bounds.size)
+        let bounds: CGRect
+        let scale: CGFloat
+        if let host = externalHostView {
+            bounds = CGRect(origin: .zero, size: host.bounds.size)
+            scale = host.window?.windowScene?.screen.nativeScale ?? host.window?.screen.nativeScale ?? 1
+        } else {
+            bounds = CGRect(origin: .zero, size: externallyManagedViewSize ?? view.bounds.size)
+            scale = view.window?.screen.nativeScale ?? UIScreen.main.nativeScale
+        }
         guard bounds.width > 1, bounds.height > 1 else { return }
 
-        let scale = view.window?.screen.nativeScale ?? UIScreen.main.nativeScale
         let drawableSize = CGSize(
             width: (bounds.width * scale).rounded(.toNearestOrAwayFromZero),
             height: (bounds.height * scale).rounded(.toNearestOrAwayFromZero)
@@ -625,12 +638,59 @@ final class MPVPlayerViewController: UIViewController {
     private func setupNotifications() {
         NotificationCenter.default.addObserver(self, selector: #selector(enterBackground),
                                                name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(externalDisplayChanged),
+                                               name: .nuvioExternalDisplayChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(enterForeground),
                                                name: UIApplication.willEnterForegroundNotification, object: nil)
     }
 
+    // MARK: - External display
+
+    @objc private func externalDisplayChanged() {
+        if Thread.isMainThread {
+            updateVideoHost()
+        } else {
+            DispatchQueue.main.async { [weak self] in self?.updateVideoHost() }
+        }
+    }
+
+    /// Moves the mpv Metal layer to the TV when one is connected, and back to the phone when not.
+    /// mpv keeps rendering into the same layer; it only picks up the new drawableSize.
+    private func updateVideoHost() {
+        guard isViewLoaded, mpv != nil else { return }
+        let target = ExternalDisplayHub.shared.hostView
+        if target !== externalHostView {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            metalLayer.removeFromSuperlayer()
+            if let target {
+                target.layer.insertSublayer(metalLayer, at: 0)
+                if externalPlaceholder == nil {
+                    let placeholder = ExternalDisplayPlaceholderView(frame: view.bounds)
+                    placeholder.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                    view.addSubview(placeholder)
+                    externalPlaceholder = placeholder
+                }
+            } else if let pipLayer = pictureInPictureController?.displayLayer, pipLayer.superlayer === view.layer {
+                view.layer.insertSublayer(metalLayer, above: pipLayer)
+            } else {
+                view.layer.insertSublayer(metalLayer, at: 0)
+                externalPlaceholder?.removeFromSuperview()
+                externalPlaceholder = nil
+            }
+            CATransaction.commit()
+            externalHostView = target
+        }
+        lastAppliedDrawableSize = .zero // force mpv to resize its swapchain for the new screen
+        layoutMetalLayer()
+        // Nuvio's styled subtitles are drawn on the phone's UI layer; on a TV let mpv burn them into the video.
+        updateStyledSubtitle()
+    }
+
     @objc private func enterBackground() {
         guard mpv != nil else { return }
+        // Phone locked / app switched while the video is on the TV: keep playing there.
+        if externalHostView != nil { return }
         if pictureInPictureController?.enteredBackground() == true { return }
         pauseBackgroundPlayback()
     }
@@ -646,6 +706,7 @@ final class MPVPlayerViewController: UIViewController {
 
     @objc private func enterForeground() {
         guard mpv != nil else { return }
+        if externalHostView != nil { return }
         let wasInPictureInPicture = pictureInPictureController?.enteredForeground() == true
         if wasInPictureInPicture { return }
         restoreBackgroundVideo()
@@ -1067,7 +1128,8 @@ final class MPVPlayerViewController: UIViewController {
             }
             appliedAssBold = assBold
         }
-        let styled = usesStyledSubtitles && SubtitleRendering.shared.supportsTextOverlay(codec: codec)
+        let styled = usesStyledSubtitles && externalHostView == nil
+            && SubtitleRendering.shared.supportsTextOverlay(codec: codec)
         if styled != styledSubtitleVisible {
             setStringProperty("sub-visibility", styled ? "no" : "yes")
             styledSubtitleVisible = styled
@@ -1083,6 +1145,12 @@ final class MPVPlayerViewController: UIViewController {
         pictureInPictureController?.invalidate()
         pictureInPictureController = nil
         NotificationCenter.default.removeObserver(self)
+        if externalHostView != nil {
+            metalLayer.removeFromSuperlayer()
+            externalHostView = nil
+        }
+        externalPlaceholder?.removeFromSuperview()
+        externalPlaceholder = nil
         UIApplication.shared.endReceivingRemoteControlEvents()
         resignFirstResponder()
         pendingLoadRetryWorkItem?.cancel()

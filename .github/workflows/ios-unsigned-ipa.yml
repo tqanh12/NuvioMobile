@@ -1,0 +1,80 @@
+name: Build iOS IPA (unsigned, for AltStore)
+
+# Builds an unsigned Nuvio IPA to install with AltStore / SideStore / Sideloadly
+# (they sign it with your own Apple ID). Download it from the run's "Artifacts" section.
+# Same steps as Nuvio's own "Build Test IPA" workflow, but on a GitHub-hosted Mac.
+#
+# Optional repo secret (Settings -> Secrets and variables -> Actions):
+#   NUVIO_LOCAL_PROPERTIES_BASE64 : base64 of a local.properties file (Trakt / Supabase keys etc.)
+
+on:
+  push:
+    branches: [external-display]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 150
+    env:
+      IOS_CONFIGURATION: Release
+      GRADLE_OPTS: -Dfile.encoding=UTF-8
+      KOTLIN_DAEMON_JVMARGS: -Xmx2048M
+      NUVIO_GRADLE_JVMARGS: -Xmx4608M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M
+      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx4608M
+      RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Cache Kotlin Native
+        uses: actions/cache@v5
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: konan-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Select newest Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          xcode="$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)"
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Configure runtime properties
+        if: env.RELEASE_PROPERTIES_BASE64 != ''
+        run: printf '%s' "${RELEASE_PROPERTIES_BASE64}" | base64 --decode > local.properties
+
+      - name: Prepare iOS dependencies
+        run: ./scripts/prepare-ios-dependencies.sh
+
+      - name: Build unsigned IPA
+        run: ./scripts/build-ios-ipa.sh
+
+      - name: Make AltStore-friendly copy (without the widget extension)
+        run: |
+          ipa="$(find build/ios-ipa -maxdepth 1 -name '*.ipa' -print -quit)"
+          mkdir -p out/x && cd out/x && unzip -q "../../${ipa}"
+          rm -rf Payload/Nuvio.app/PlugIns
+          zip -qry ../Nuvio-external-display.ipa Payload
+          ls -lh ..
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Nuvio-external-display-ipa
+          path: out/Nuvio-external-display.ipa
+          retention-days: 14
