@@ -383,7 +383,9 @@ final class AudioSyncSherpaRecognizer: NSObject, AudioSyncNativeRecognizer {
     private var recognizer: OpaquePointer?
 
     init?(encoder: String, decoder: String, joiner: String, tokens: String, threads: Int32, provider: String) {
-        let strings = [encoder, decoder, joiner, tokens, provider, "transducer", "greedy_search"].map { strdup($0) }
+        // Call strdup with an explicit String arg so Swift bridges it to a C string at the call
+        // site. Older SDKs (Xcode 26) don't accept `strdup` point-free in a `[String].map`.
+        let strings = [encoder, decoder, joiner, tokens, provider, "transducer", "greedy_search"].map { (s: String) in strdup(s) }
         defer { strings.forEach { free($0) } }
         var config = SherpaOnnxOfflineRecognizerConfig()
         config.feat_config.sample_rate = audioSyncSampleRate
