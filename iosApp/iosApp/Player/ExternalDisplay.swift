@@ -2,32 +2,84 @@ import UIKit
 
 // MARK: - External display (USB-C/HDMI, Lightning adapter)
 //
-// Without this, iOS just mirrors the phone screen to the TV. With it, the app gets its own
-// scene on the external screen: the player moves its video surface there (full screen, at the
-// TV's resolution) while the phone keeps the controls, like VLC / Outplayer / Stremio.
+// Without this, iOS just mirrors the phone screen to the TV. With it, while a video player is
+// open and a TV is connected, the app puts its own window on the external screen and the player
+// moves its video surface there (full screen, at the TV's resolution) while the phone keeps the
+// controls — like VLC / Outplayer / Stremio.
+//
+// We drive this from UIScreen connect/disconnect notifications rather than a UIWindowSceneDelegate:
+// overriding the app delegate's scene configuration conflicts with SwiftUI's own scene management
+// and causes an infinite recursion crash at launch. The UIScreen API is deprecated but still works.
 
 extension Notification.Name {
     static let nuvioExternalDisplayChanged = Notification.Name("NuvioExternalDisplayChanged")
 }
 
-/// Holds the window shown on the external screen (if one is connected).
+/// Owns the window shown on the external screen (if one is connected) while a player is active.
 final class ExternalDisplayHub {
     static let shared = ExternalDisplayHub()
 
     private(set) var window: UIWindow?
+    private var observing = false
 
-    /// The view the video surface should live in while a TV is connected.
+    /// The view the player's video surface should live in while a TV is connected.
     var hostView: UIView? { window?.rootViewController?.view }
     var isActive: Bool { window != nil }
 
-    func attach(_ window: UIWindow) {
+    private init() {}
+
+    /// Begin watching for an external screen. Call when a player opens. Safe to call repeatedly.
+    func start() {
+        if !observing {
+            observing = true
+            let center = NotificationCenter.default
+            center.addObserver(self, selector: #selector(screenDidConnect(_:)),
+                               name: UIScreen.didConnectNotification, object: nil)
+            center.addObserver(self, selector: #selector(screenDidDisconnect(_:)),
+                               name: UIScreen.didDisconnectNotification, object: nil)
+        }
+        // A screen may already be plugged in when playback starts.
+        if window == nil, let screen = UIScreen.screens.first(where: { $0 !== UIScreen.main }) {
+            attach(to: screen)
+        }
+    }
+
+    /// Stop watching and tear down the external window. Call when the player is destroyed.
+    func stop() {
+        if observing {
+            NotificationCenter.default.removeObserver(self, name: UIScreen.didConnectNotification, object: nil)
+            NotificationCenter.default.removeObserver(self, name: UIScreen.didDisconnectNotification, object: nil)
+            observing = false
+        }
+        detach()
+    }
+
+    @objc private func screenDidConnect(_ note: Notification) {
+        guard let screen = note.object as? UIScreen else { return }
+        attach(to: screen)
+    }
+
+    @objc private func screenDidDisconnect(_ note: Notification) {
+        detach()
+    }
+
+    private func attach(to screen: UIScreen) {
+        guard window == nil else { return }
+        let window = UIWindow(frame: screen.bounds)
+        window.screen = screen
+        window.rootViewController = ExternalDisplayViewController()
+        window.backgroundColor = .black
+        window.isHidden = false
         self.window = window
+        print("[ExternalDisplay] connected: \(screen.bounds.size) @\(screen.nativeScale)x")
         NotificationCenter.default.post(name: .nuvioExternalDisplayChanged, object: nil)
     }
 
-    func detach(_ window: UIWindow) {
-        guard self.window === window else { return }
-        self.window = nil
+    private func detach() {
+        guard window != nil else { return }
+        window?.isHidden = true
+        window = nil
+        print("[ExternalDisplay] disconnected")
         NotificationCenter.default.post(name: .nuvioExternalDisplayChanged, object: nil)
     }
 
@@ -46,28 +98,6 @@ final class ExternalDisplayViewController: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         ExternalDisplayHub.shared.layoutChanged()
-    }
-}
-
-/// Scene delegate for the external screen role (UIWindowSceneSessionRoleExternalDisplayNonInteractive).
-final class ExternalDisplaySceneDelegate: UIResponder, UIWindowSceneDelegate {
-    var window: UIWindow?
-
-    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
-        guard let windowScene = scene as? UIWindowScene else { return }
-        let window = UIWindow(windowScene: windowScene)
-        window.rootViewController = ExternalDisplayViewController()
-        window.backgroundColor = .black
-        window.isHidden = false
-        self.window = window
-        print("[ExternalDisplay] connected: \(windowScene.screen.bounds.size) @\(windowScene.screen.nativeScale)x")
-        ExternalDisplayHub.shared.attach(window)
-    }
-
-    func sceneDidDisconnect(_ scene: UIScene) {
-        print("[ExternalDisplay] disconnected")
-        if let window { ExternalDisplayHub.shared.detach(window) }
-        window = nil
     }
 }
 

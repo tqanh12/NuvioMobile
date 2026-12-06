@@ -16,20 +16,9 @@ final class OrientationLockAppDelegate: NSObject, UIApplicationDelegate, UNUserN
         return true
     }
 
-    // A TV/monitor over USB-C or HDMI gets its own scene (video only) instead of mirroring the phone.
-    // Every other scene keeps the configuration SwiftUI generated.
-    func application(
-        _ application: UIApplication,
-        configurationForConnecting connectingSceneSession: UISceneSession,
-        options: UIScene.ConnectionOptions
-    ) -> UISceneConfiguration {
-        if connectingSceneSession.role == .windowExternalDisplayNonInteractive {
-            let config = UISceneConfiguration(name: "External Display", sessionRole: connectingSceneSession.role)
-            config.delegateClass = ExternalDisplaySceneDelegate.self
-            return config
-        }
-        return connectingSceneSession.configuration
-    }
+    // External display (HDMI/USB-C) is handled by ExternalDisplayHub via UIScreen notifications,
+    // started when a player opens. We deliberately do NOT override configurationForConnecting here:
+    // returning a scene configuration for SwiftUI's own scenes recurses infinitely and crashes at launch.
 
     func application(
         _ application: UIApplication,
