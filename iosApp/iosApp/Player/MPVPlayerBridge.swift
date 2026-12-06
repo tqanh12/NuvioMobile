@@ -403,7 +403,6 @@ final class MPVPlayerViewController: UIViewController {
         activateAudioSessionForPlayback()
         setupNotifications()
         refreshImmersiveSystemUI()
-        ExternalDisplayHub.shared.start()
         updateVideoHost()
     }
 
@@ -1152,7 +1151,6 @@ final class MPVPlayerViewController: UIViewController {
         }
         externalPlaceholder?.removeFromSuperview()
         externalPlaceholder = nil
-        ExternalDisplayHub.shared.stop()
         UIApplication.shared.endReceivingRemoteControlEvents()
         resignFirstResponder()
         pendingLoadRetryWorkItem?.cancel()
