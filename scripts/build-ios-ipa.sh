@@ -52,6 +52,7 @@ fi
     CODE_SIGNING_ALLOWED=NO \
     CODE_SIGNING_REQUIRED=NO \
     CODE_SIGN_IDENTITY= \
+    ENABLE_DEBUG_DYLIB=NO \
     build
 
 app_path="${derived_data}/Build/Products/${configuration}-iphoneos/Nuvio.app"
