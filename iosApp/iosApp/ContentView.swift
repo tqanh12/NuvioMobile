@@ -95,18 +95,8 @@ final class RootComposeViewController: UIViewController {
         ])
         self.leadingConstraint = leadingConstraint
         self.trailingConstraint = trailingConstraint
-        if #available(iOS 27.1, *) {
-            registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) {
-                (controller: RootComposeViewController, _: UITraitCollection) in
-                controller.updateVerticalBar()
-            }
-            if hinge != nil {
-                view.addInteraction(UIHingeInteraction { [weak self] _, update in
-                    self?.isHalfOpen = update.hinge?.status == .partiallyOpen
-                    self?.updateFold()
-                })
-            }
-        }
+        // iOS 27.1 vertical-bar trait tracking + foldable-hinge interaction removed: those SDK
+        // symbols don't exist in the Xcode 26 SDK used to build here. No effect on iPhone/iPad.
         contentController.didMove(toParent: self)
     }
 
@@ -123,14 +113,8 @@ final class RootComposeViewController: UIViewController {
     }
 
     private func updateFold() {
-        guard let hinge else { return }
-        guard #available(iOS 27.1, *), isHalfOpen,
-              let fold = view.reservedRegions(kind: .division).first(where: { $0.frame.width > $0.frame.height })
-        else {
-            hinge.clear()
-            return
-        }
-        hinge.update(top: Double(fold.frame.minY), bottom: Double(fold.frame.maxY))
+        // view.reservedRegions(kind: .division) is an iOS 27.1 foldable API absent from the Xcode 26 SDK.
+        hinge?.clear()
     }
 
     private func updateVerticalBar() {
@@ -144,17 +128,8 @@ final class RootComposeViewController: UIViewController {
     }
 
     private var verticalBarInsets: NSDirectionalEdgeInsets {
-        guard #available(iOS 27.1, *) else { return .zero }
-        let insets = view.safeAreaInsets
-        let isRightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
-        switch traitCollection.verticalBarEdge {
-        case .leading:
-            return NSDirectionalEdgeInsets(top: 0, leading: isRightToLeft ? insets.right : insets.left, bottom: 0, trailing: 0)
-        case .trailing:
-            return NSDirectionalEdgeInsets(top: 0, leading: 0, bottom: 0, trailing: isRightToLeft ? insets.left : insets.right)
-        default:
-            return .zero
-        }
+        // traitCollection.verticalBarEdge is an iOS 27.1-only trait, absent from the Xcode 26 SDK.
+        .zero
     }
 
     override var childForHomeIndicatorAutoHidden: UIViewController? {
@@ -1032,11 +1007,8 @@ private struct DetailDestinationView: View {
 private extension View {
     @ViewBuilder
     func verticalBarDisabled(_ disabled: Bool) -> some View {
-        if #available(iOS 27.1, *), disabled {
-            toolbarVerticalBehavior(.disabled)
-        } else {
-            self
-        }
+        // toolbarVerticalBehavior(.disabled) is iOS 27.1-only; no-op when built with the Xcode 26 SDK.
+        self
     }
 }
 
