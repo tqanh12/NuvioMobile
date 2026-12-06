@@ -24,11 +24,16 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 150
     env:
-      IOS_CONFIGURATION: Release
+      # Debug: far lighter/faster than Release (skips Kotlin/Native + Swift optimization),
+      # so it avoids the memory thrash that made the Release build take 2h+ and crash the
+      # Swift compiler. A Debug IPA still installs and runs fine via AltStore for testing.
+      IOS_CONFIGURATION: Debug
+      # Keep JVM heaps well under the runner's RAM so Gradle, Kotlin/Native and xcodebuild
+      # don't fight over memory and start swapping.
       GRADLE_OPTS: -Dfile.encoding=UTF-8
-      KOTLIN_DAEMON_JVMARGS: -Xmx2048M
-      NUVIO_GRADLE_JVMARGS: -Xmx4608M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M
-      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx4608M
+      KOTLIN_DAEMON_JVMARGS: -Xmx1536M
+      NUVIO_GRADLE_JVMARGS: -Xmx3072M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=640M
+      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx3072M
       RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
     steps:
       - uses: actions/checkout@v6
@@ -68,7 +73,18 @@ jobs:
         run: ./scripts/prepare-ios-dependencies.sh
 
       - name: Build unsigned IPA
-        run: ./scripts/build-ios-ipa.sh
+        run: |
+          set +e
+          ./scripts/build-ios-ipa.sh 2>&1 | tee build.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            echo "::group::Compiler errors (surfaced as annotations)"
+            grep -aE 'error:|fatal error:|Segmentation fault|received signal|Command .* failed|ld: |BUILD FAILED|FAILURE: ' build.log \
+              | grep -avE 'bitcode-strip|builtin-copy' | sort -u | tail -30 \
+              | while IFS= read -r l; do echo "::error::${l}"; done
+            echo "::endgroup::"
+            exit "$status"
+          fi
 
       - name: Make AltStore-friendly copy (without the widget extension)
         run: |
