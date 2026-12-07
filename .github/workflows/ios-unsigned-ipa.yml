@@ -21,7 +21,9 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-26
+    # iOS 27 external-display APIs (UISceneAccessory) need the iOS 27 SDK, which only ships with
+    # Xcode 27 — not on macos-26. The xcode-27 preview image provides it.
+    runs-on: xcode-27
     timeout-minutes: 150
     env:
       # Debug: far lighter/faster than Release (skips Kotlin/Native + Swift optimization),
@@ -52,10 +54,15 @@ jobs:
           key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
           restore-keys: konan-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Select newest Xcode
+      - name: Select Xcode 27 (iOS 27 SDK)
         run: |
-          ls -d /Applications/Xcode*.app
-          xcode="$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)"
+          echo "Available Xcodes:"; ls -d /Applications/Xcode*.app || true
+          xcode="$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)"
+          if [ -z "$xcode" ]; then
+            xcode="$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)"
+            echo "::warning::No Xcode 27 found on this runner; falling back to $xcode. The iOS 27 UISceneAccessory APIs will NOT compile and the build will fail."
+          fi
+          echo "Using Xcode: $xcode"
           sudo xcode-select -s "$xcode/Contents/Developer"
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version

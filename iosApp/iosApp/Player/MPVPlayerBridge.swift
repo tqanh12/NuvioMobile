@@ -313,6 +313,8 @@ final class MPVPlayerViewController: UIViewController {
     /// When a TV is connected, the video surface lives in this view (on the external screen).
     private weak var externalHostView: UIView?
     private var externalPlaceholder: ExternalDisplayPlaceholderView?
+    /// iOS 27+: retains the scene-accessory registration that makes the system deliver the external-display scene.
+    private var externalDisplayRegistration: AnyObject?
     private var lastAppliedDrawableSize: CGSize = .zero
     private var externallyManagedViewSize: CGSize?
     private var pendingSurfaceLayoutWorkItems: [DispatchWorkItem] = []
@@ -403,6 +405,7 @@ final class MPVPlayerViewController: UIViewController {
         activateAudioSessionForPlayback()
         setupNotifications()
         refreshImmersiveSystemUI()
+        registerExternalDisplayAccessoryIfNeeded()
         updateVideoHost()
     }
 
@@ -651,6 +654,21 @@ final class MPVPlayerViewController: UIViewController {
             updateVideoHost()
         } else {
             DispatchQueue.main.async { [weak self] in self?.updateVideoHost() }
+        }
+    }
+
+    /// iOS 27 stopped delivering the external-display scene through the Info.plist manifest alone
+    /// (the phone just mirrors). The app must now register a non-interactive scene accessory from an
+    /// on-screen view controller. iOS 17–26 keep using the Info.plist UIApplicationSceneManifest entry,
+    /// so this is a no-op there.
+    private func registerExternalDisplayAccessoryIfNeeded() {
+        if #available(iOS 27.0, *) {
+            let config = UISceneConfiguration(name: "External Display", sessionRole: .windowExternalDisplayNonInteractive)
+            config.delegateClass = ExternalDisplaySceneDelegate.self
+            let accessory = UISceneAccessory.externalNonInteractive(sceneConfiguration: config)
+            let registration = registerSceneAccessory(accessory)
+            registration.isEnabled = registration.isAvailable
+            externalDisplayRegistration = registration
         }
     }
 
