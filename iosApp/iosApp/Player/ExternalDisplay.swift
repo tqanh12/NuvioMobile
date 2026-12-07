@@ -84,13 +84,37 @@ final class ExternalDisplayPlaceholderView: UIView {
     private let icon = UIImageView(image: UIImage(systemName: "tv"))
     private let label = UILabel()
 
+    /// Phone-side status text, shown in the app's language (falls back to English).
+    static var playingOnExternalDisplayText: String {
+        let lang = (Locale.preferredLanguages.first ?? "en").prefix(2).lowercased()
+        switch lang {
+        case "vi": return "Đang phát trên màn hình ngoài"
+        case "de": return "Wiedergabe auf externem Bildschirm"
+        case "fr": return "Lecture sur l'écran externe"
+        case "es": return "Reproduciendo en la pantalla externa"
+        case "it": return "In riproduzione sullo schermo esterno"
+        case "pt": return "A reproduzir no ecrã externo"
+        case "nl": return "Afspelen op extern scherm"
+        case "pl": return "Odtwarzanie na ekranie zewnętrznym"
+        case "ru": return "Воспроизведение на внешнем экране"
+        case "uk": return "Відтворення на зовнішньому екрані"
+        case "tr": return "Harici ekranda oynatılıyor"
+        case "id": return "Memutar di layar eksternal"
+        case "ja": return "外部ディスプレイで再生中"
+        case "ko": return "외부 디스플레이에서 재생 중"
+        case "zh": return "正在外接显示器上播放"
+        case "ar": return "التشغيل على شاشة خارجية"
+        default: return "Playing on external display"
+        }
+    }
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .black
         isUserInteractionEnabled = false
         icon.tintColor = UIColor(white: 1, alpha: 0.45)
         icon.contentMode = .scaleAspectFit
-        label.text = "Đang phát trên màn hình ngoài"
+        label.text = Self.playingOnExternalDisplayText
         label.textColor = UIColor(white: 1, alpha: 0.55)
         label.font = .systemFont(ofSize: 15, weight: .medium)
         label.textAlignment = .center
