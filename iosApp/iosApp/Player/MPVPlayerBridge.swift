@@ -405,7 +405,6 @@ final class MPVPlayerViewController: UIViewController {
         activateAudioSessionForPlayback()
         setupNotifications()
         refreshImmersiveSystemUI()
-        registerExternalDisplayAccessoryIfNeeded()
         updateVideoHost()
     }
 
@@ -426,6 +425,9 @@ final class MPVPlayerViewController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        // iOS 27 only delivers the external-display scene while a genuinely-presented view controller
+        // holds the registration, so register here (on-screen) rather than in viewDidLoad.
+        registerExternalDisplayAccessoryIfNeeded()
         SystemUI.shared.playerDidBecomeVisible(self)
         refreshImmersiveSystemUI()
         becomeFirstResponder()
@@ -662,12 +664,16 @@ final class MPVPlayerViewController: UIViewController {
     /// on-screen view controller. iOS 17–26 keep using the Info.plist UIApplicationSceneManifest entry,
     /// so this is a no-op there.
     private func registerExternalDisplayAccessoryIfNeeded() {
+        guard externalDisplayRegistration == nil else { return }
         if #available(iOS 27.0, *) {
             let config = UISceneConfiguration(name: "External Display", sessionRole: .windowExternalDisplayNonInteractive)
             config.delegateClass = ExternalDisplaySceneDelegate.self
             let accessory = UISceneAccessory.externalNonInteractive(sceneConfiguration: config)
             let registration = registerSceneAccessory(accessory)
-            registration.isEnabled = registration.isAvailable
+            // Enable it unconditionally: isAvailable is false until a display actually connects, so
+            // gating isEnabled on it (the Apple-forum sample's `= isAvailable`) leaves the accessory
+            // permanently disabled and the phone silently mirrors.
+            registration.isEnabled = true
             externalDisplayRegistration = registration
         }
     }
