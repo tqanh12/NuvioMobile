@@ -81,6 +81,16 @@ object ProfileSettingsSync {
     @Volatile
     private var skipNextPushSignature: String? = null
 
+    // Signature of the settings blob last known to match the server, per profile.
+    // Used so a pull never overwrites local edits that have not been pushed yet.
+    @Volatile
+    private var lastSyncedBlob: Pair<Int, String>? = null
+
+    private fun hasUnsyncedLocalChanges(profileId: Int, localSignature: String): Boolean {
+        val synced = lastSyncedBlob ?: return false
+        return synced.first == profileId && synced.second != localSignature
+    }
+
     private var observeJob: Job? = null
 
     fun startObserving() {
@@ -95,6 +105,7 @@ object ProfileSettingsSync {
         observeJob?.cancel()
         observeJob = null
         skipNextPushSignature = null
+        lastSyncedBlob = null
         ProviderCredentialSync.clearAccountState()
         MediaServerSync.clearAccountState()
     }
@@ -117,6 +128,13 @@ object ProfileSettingsSync {
                 val localBlob = exportSettingsBlob()
                 if (ProfileRepository.activeProfileId != profileId) return@withLock false
                 val localSignature = buildSignature(localBlob)
+
+                if (hasUnsyncedLocalChanges(profileId, localSignature)) {
+                    log.i { "pull(profileId=$profileId) — local has unpushed changes, pushing instead of applying remote" }
+                    pushToRemoteLocked(profileId, localBlob)
+                    lastSyncedBlob = profileId to localSignature
+                    return@withLock false
+                }
 
                 val params = buildJsonObject {
                     put("p_profile_id", profileId)
@@ -143,11 +161,22 @@ object ProfileSettingsSync {
                     val remoteSignature = buildSignature(remoteBlob)
                     if (remoteSignature == localSignature) {
                         log.d { "pull(profileId=$profileId) — remote matches local" }
+                        lastSyncedBlob = profileId to localSignature
                         return@withLock false
                     }
 
                     if (ProfileRepository.activeProfileId != profileId) return@withLock false
+                    // User may have changed a setting while the request was in flight.
+                    val latestLocalBlob = exportSettingsBlob()
+                    val latestLocalSignature = buildSignature(latestLocalBlob)
+                    if (latestLocalSignature != localSignature) {
+                        log.i { "pull(profileId=$profileId) — local changed during pull, pushing local instead" }
+                        pushToRemoteLocked(profileId, latestLocalBlob)
+                        lastSyncedBlob = profileId to latestLocalSignature
+                        return@withLock false
+                    }
                     applyRemoteBlob(remoteBlob)
+                    lastSyncedBlob = profileId to buildSignature(exportSettingsBlob())
                     skipNextPushSignature = currentObservedStateSignature()
                 } finally {
                     isApplyingRemoteBlob = false
@@ -172,6 +201,7 @@ object ProfileSettingsSync {
                 val blob = exportSettingsBlob()
                 if (ProfileRepository.activeProfileId != profileId) return@runCatching false
                 pushToRemoteLocked(profileId, blob)
+                lastSyncedBlob = profileId to buildSignature(blob)
                 true
             }.onFailure { error ->
                 log.e(error) { "pushCurrentProfileToRemote() — FAILED" }
